@@ -248,8 +248,11 @@ function renderSettings() {
       <p class="hint">Deine Daten liegen nur auf diesem Gerät. Exportiere regelmäßig ein Backup.</p>
       <div class="btns">
         <button data-act="export">Backup exportieren</button>
-        <button data-act="import">Backup importieren</button>
+        <button data-act="import" data-mode="merge">Daten hinzufügen</button>
+        <button data-act="import" data-mode="replace" class="secondary">Backup wiederherstellen</button>
       </div>
+      <p class="hint"><b>Daten hinzufügen</b> übernimmt Monate aus einer Datei (z. B. aus deinem Journal) und lässt alles andere unverändert.
+      <b>Backup wiederherstellen</b> ersetzt alle Daten auf diesem Gerät.</p>
     </section>`;
 }
 
@@ -287,20 +290,40 @@ function exportData() {
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
 
+let importMode = 'merge';
+
 document.getElementById('importFile').addEventListener('change', async (e) => {
   const file = e.target.files[0];
   e.target.value = '';
   if (!file) return;
+  let data;
   try {
-    const data = JSON.parse(await file.text());
+    data = JSON.parse(await file.text());
     if (data.version !== 1 || typeof data.months !== 'object' || typeof data.entries !== 'object') throw new Error();
-    if (!confirm('Backup importieren? Alle aktuellen Daten auf diesem Gerät werden ersetzt.')) return;
-    db = data;
-    save();
-    render();
   } catch {
-    alert('Diese Datei ist kein gültiges Habit-Backup.');
+    alert('Diese Datei ist keine gültige Habit-Datei.');
+    return;
   }
+  if (importMode === 'replace') {
+    if (!confirm('Backup wiederherstellen? Alle aktuellen Daten auf diesem Gerät werden ersetzt.')) return;
+    db = data;
+  } else {
+    // Zusammenführen: Nur die Tage aus der Datei werden ersetzt (ein leerer Tag in der Datei
+    // leert den Tag). Habits eines Monats kommen nur aus der Datei, wenn der Monat auf diesem
+    // Gerät noch keine eigenen Habits hat. Alles andere bleibt unverändert.
+    const days = Object.keys(data.entries).sort();
+    const months = [...new Set(days.map(ymOf))];
+    const fmt = (d) => { const x = parse(d); return `${x.getDate()}. ${MONTHS[x.getMonth()]} ${x.getFullYear()}`; };
+    const range = days.length ? `${fmt(days[0])} bis ${fmt(days[days.length - 1])}` : 'keine Tage';
+    if (!confirm(`${days.length} Tage aus ${months.length} Monat(en) hinzufügen?\n\n${range}\n\nVorhandene Einträge an genau diesen Tagen werden durch die Datei ersetzt, alle anderen Tage bleiben unverändert.`)) return;
+    for (const [ym, m] of Object.entries(data.months)) if (!db.months[ym]) db.months[ym] = m;
+    for (const d of days) {
+      const e = data.entries[d];
+      if (e && Object.keys(e).length) db.entries[d] = e; else delete db.entries[d];
+    }
+  }
+  save();
+  render();
 });
 
 /* ---------- Rendering & Events ---------- */
@@ -369,7 +392,7 @@ document.addEventListener('click', (e) => {
       return;
     }
     case 'export': exportData(); return;
-    case 'import': document.getElementById('importFile').click(); return;
+    case 'import': importMode = b.dataset.mode; document.getElementById('importFile').click(); return;
     default: return;
   }
   render();
